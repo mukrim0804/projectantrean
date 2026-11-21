@@ -1,0 +1,54 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+/auth.json
+/storage/*.key
+*.pem
+*.key
+
+# Local Databases, Backups & Deploy Archives
+/database/*.sqlite
+/database/*.sqlite-journal
+/database/*.sqlite-shm
+/database/*.sqlite-wal
+*.sql
+*.zip
+/deploy_cpanel/
+
+# Dependencies & Build Artifacts
+/vendor
+/node_modules
+/public/build
+/public/hot
+/public/storage
+/public/fonts-manifest.dev.json
+
+# Logs, Cache & Test Artifacts
+*.log
+/storage/pail
+.phpunit.result.cache
+/.phpunit.cache
+
+# AI Assistant & Local IDE/Tool Configs
+/.claude/
+/.agents/
+/.gemini/
+/.codex/
+/.cursor/
+/.idea/
+/.nova/
+/.vscode/
+/.zed/
+/.mcp.json
+/AGENTS.md
+/CLAUDE.md
+/boost.json
+.phpactor.json
+_ide_helper.php
+Homestead.json
+Homestead.yaml
+
+# OS Files
+.DS_Store
+Thumbs.db
