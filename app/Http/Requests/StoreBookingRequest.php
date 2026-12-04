@@ -35,14 +35,14 @@ class StoreBookingRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'barber_id.required' => 'Pilih kapster terlebih dahulu.',
-            'service_id.required' => 'Pilih jenis layanan terlebih dahulu.',
-            'customer_name.required' => 'Nama pelanggan wajib diisi.',
-            'customer_name.min' => 'Nama pelanggan minimal 2 karakter.',
-            'booking_date.required' => 'Tanggal reservasi wajib dipilih.',
-            'booking_date.date_format' => 'Format tanggal harus YYYY-MM-DD.',
-            'time_slot.required' => 'Jam operasional wajib dipilih.',
-            'time_slot.in' => 'Jam yang dipilih berada di luar jam operasional (10:00–17:00).',
+            'barber_id.required' => __('booking.validation.barber_required'),
+            'service_id.required' => __('booking.validation.service_required'),
+            'customer_name.required' => __('booking.validation.customer_required'),
+            'customer_name.min' => __('booking.validation.customer_min'),
+            'booking_date.required' => __('booking.validation.date_required'),
+            'booking_date.date_format' => __('booking.validation.date_format'),
+            'time_slot.required' => __('booking.validation.slot_required'),
+            'time_slot.in' => __('booking.validation.slot_in'),
         ];
     }
 }
