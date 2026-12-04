@@ -6,6 +6,16 @@
         return;
     }
 
+    const i18n = window.__I18N__ || {};
+
+    function t(key, params = {}) {
+        let template = Object.prototype.hasOwnProperty.call(i18n, key) ? String(i18n[key]) : key;
+        for (const [paramKey, paramVal] of Object.entries(params)) {
+            template = template.replaceAll(`:${paramKey}`, String(paramVal ?? ''));
+        }
+        return template;
+    }
+
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const endpoints = bootstrap.endpoints;
 
@@ -93,7 +103,7 @@
     }
 
     function nowClock() {
-        return new Date().toLocaleTimeString('id-ID', {
+        return new Date().toLocaleTimeString(t('clock_locale') || 'id-ID', {
             hour: '2-digit',
             minute: '2-digit',
             second: '2-digit',
@@ -181,7 +191,7 @@
         try {
             data = await res.json();
         } catch {
-            data = { success: false, message: `Server mengembalikan HTTP ${res.status}` };
+            data = { success: false, message: t('http_error', { status: res.status }) };
         }
 
         return { ok: res.ok, status: res.status, data };
@@ -219,7 +229,7 @@
     function renderProofLogs() {
         dom.proofLogCount.textContent = String(appState.logs.length);
         if (appState.logs.length === 0) {
-            dom.proofLogList.innerHTML = '<div class="proof-entry proof-entry--info"><div class="proof-entry__detail">Belum ada log backend.</div></div>';
+            dom.proofLogList.innerHTML = `<div class="proof-entry proof-entry--info"><div class="proof-entry__detail">${escapeHtml(t('no_logs'))}</div></div>`;
             return;
         }
 
@@ -290,7 +300,10 @@
 
     function renderSchedule(flashInfo = null) {
         const sum = appState.schedule.summary;
-        dom.summaryStrip.textContent = `${sum.booked_slots}/${sum.total_slots} Terisi`;
+        dom.summaryStrip.textContent = t('summary_booked', {
+            booked: sum.booked_slots,
+            total: sum.total_slots,
+        });
 
         dom.btnViewMatrix.classList.toggle('is-active', appState.viewMode === 'matrix');
         dom.btnViewSingle.classList.toggle('is-active', appState.viewMode === 'single');
@@ -319,11 +332,11 @@
                 <div class="${cls}" data-select-barber="${barber.id}" data-select-slot="${slot.time_slot}">
                     <div class="booked-info">
                         <span class="booked-name">${escapeHtml(slot.booking.customer_name)}</span>
-                        <span class="booked-tag">Terisi</span>
+                        <span class="booked-tag">${escapeHtml(t('status_booked'))}</span>
                     </div>
                     <div class="booked-actions">
-                        <button type="button" class="chip-btn" data-action="race-slot" data-barber-id="${barber.id}" data-slot="${slot.time_slot}">Uji 409</button>
-                        <button type="button" class="chip-btn chip-btn--cancel" data-action="cancel-booking" data-booking-id="${slot.booking.id}" title="Batalkan">&times;</button>
+                        <button type="button" class="chip-btn" data-action="race-slot" data-barber-id="${barber.id}" data-slot="${slot.time_slot}">${escapeHtml(t('slot_test_409'))}</button>
+                        <button type="button" class="chip-btn chip-btn--cancel" data-action="cancel-booking" data-booking-id="${slot.booking.id}" title="${escapeHtml(t('slot_cancel_title'))}">&times;</button>
                     </div>
                 </div>
             `;
@@ -331,13 +344,13 @@
 
         if (slot.status === 'past') {
             return `
-                <span class="slot-past-label" data-select-barber="${barber.id}" data-select-slot="${slot.time_slot}">Lewat</span>
+                <span class="slot-past-label" data-select-barber="${barber.id}" data-select-slot="${slot.time_slot}">${escapeHtml(t('status_past'))}</span>
             `;
         }
 
         return `
             <button type="button" class="slot-btn ${isSelected ? 'is-selected' : ''}" data-select-barber="${barber.id}" data-select-slot="${slot.time_slot}">
-                <span>${isSelected ? '✓ Dipilih' : '+ Pilih'}</span>
+                <span>${escapeHtml(isSelected ? t('slot_selected') : t('slot_select'))}</span>
             </button>
         `;
     }
@@ -371,7 +384,7 @@
         dom.allChairsMatrix.innerHTML = `
             <thead>
                 <tr>
-                    <th class="col-time">JAM</th>
+                    <th class="col-time">${escapeHtml(t('table_time_header'))}</th>
                     ${headCols}
                 </tr>
             </thead>
@@ -408,8 +421,10 @@
         `).join('');
 
         dom.slotSelect.innerHTML = barber.slots.map((s) => {
-            const label = s.status === 'booked' ? `${s.time_slot} · Terisi` : (s.status === 'past' ? `${s.time_slot} · Lewat` : s.time_slot);
-            return `<option value="${s.time_slot}" ${s.time_slot === slotObj.time_slot ? 'selected' : ''}>${label}</option>`;
+            const label = s.status === 'booked'
+                ? `${s.time_slot} · ${t('status_booked')}`
+                : (s.status === 'past' ? `${s.time_slot} · ${t('status_past')}` : s.time_slot);
+            return `<option value="${s.time_slot}" ${s.time_slot === slotObj.time_slot ? 'selected' : ''}>${escapeHtml(label)}</option>`;
         }).join('');
 
         dom.serviceSelect.innerHTML = services.map((srv) => `
@@ -424,16 +439,18 @@
 
         dom.targetStatusBadge.className = `status-badge status-badge--${slotObj.status}`;
         dom.targetStatusBadge.textContent = slotObj.status === 'booked'
-            ? `Terisi (${slotObj.booking?.customer_name || '-'})`
-            : (slotObj.status === 'past' ? 'Lewat' : 'Tersedia');
+            ? t('status_booked_by', { name: slotObj.booking?.customer_name || '-' })
+            : (slotObj.status === 'past' ? t('status_past') : t('status_available'));
 
         const isAvailable = slotObj.status === 'available';
         dom.btnSubmitBooking.disabled = appState.busy || !isAvailable;
         dom.btnSubmitLabel.textContent = isAvailable
-            ? `Booking Jam ${slotObj.time_slot}`
-            : (slotObj.status === 'booked' ? `Jam ${slotObj.time_slot} Sudah Terisi` : `Jam ${slotObj.time_slot} Sudah Lewat`);
+            ? t('book_slot_btn', { slot: slotObj.time_slot })
+            : (slotObj.status === 'booked'
+                ? t('slot_booked_btn', { slot: slotObj.time_slot })
+                : t('slot_past_btn', { slot: slotObj.time_slot }));
 
-        dom.btnSimulateLabel.textContent = `Uji Double Booking (${slotObj.time_slot})`;
+        dom.btnSimulateLabel.textContent = t('simulate_double_btn', { slot: slotObj.time_slot });
         dom.btnSimulateDouble.disabled = appState.busy;
         dom.btnTestPastSlot.disabled = appState.busy;
     }
@@ -443,7 +460,9 @@
         const slotObj = getSelectedSlotObj();
         if (!barber || !slotObj) return;
 
-        const statusWord = slotObj.status === 'booked' ? 'Terisi' : (slotObj.status === 'past' ? 'Lewat' : 'Tersedia');
+        const statusWord = slotObj.status === 'booked'
+            ? t('status_booked')
+            : (slotObj.status === 'past' ? t('status_past') : t('status_available'));
         dom.mobileDockChair.textContent = barber.short_name;
         dom.mobileDockSlot.textContent = `${slotObj.time_slot} · ${statusWord}`;
         dom.btnMobileBook.disabled = appState.busy || slotObj.status !== 'available';
@@ -455,7 +474,7 @@
        ====================================================================== */
     function renderInspectorStamps(items, rawPayload) {
         const isDual = items.length > 1;
-        dom.inspectorStatePill.textContent = isDual ? '2 REQ PARALEL' : `HTTP ${items[0]?.status ?? 200}`;
+        dom.inspectorStatePill.textContent = isDual ? t('parallel_reqs_pill') : `HTTP ${items[0]?.status ?? 200}`;
 
         const cards = items.map((item) => {
             const status = item.status;
@@ -482,7 +501,7 @@
                     <div class="stamp-right">
                         <p>${escapeHtml(d.message || '-')}</p>
                         <div class="stamp-tags">
-                            ${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join('')}
+                            ${tags.map((tagItem) => `<span>${escapeHtml(tagItem)}</span>`).join('')}
                         </div>
                     </div>
                 </article>
@@ -515,10 +534,10 @@
                 renderAll();
                 appendLogs(data.meta?.trace || []);
             } else if (status === 429) {
-                showAlert('warning', 'HTTP 429', data.message || 'Terlalu banyak permintaan.');
+                showAlert('warning', 'HTTP 429', data.message || t('alert_too_many'));
             }
         } catch {
-            showAlert('conflict', 'ERROR', 'Gagal memuat jadwal.');
+            showAlert('conflict', 'ERROR', t('alert_load_failed'));
         } finally {
             setBusy(false);
         }
@@ -551,23 +570,27 @@
             if (data?.data?.state) appState.schedule = data.data.state;
 
             renderInspectorStamps(
-                [{ label: 'BOOKING', status, data }],
+                [{ label: t('label_booking'), status, data }],
                 { request: payload, http_status: status, response: stripStateForJson(data) }
             );
             appendLogs(data.meta?.trace || []);
 
             if (status === 201 && data.success) {
                 renderAll({ barberId: barber.id, timeSlot: slotObj.time_slot, type: 'booked' });
-                showAlert('success', '201 CREATED', `Slot ${barber.short_name} ${slotObj.time_slot} berhasil dikunci untuk ${customerName}.`);
+                showAlert('success', '201 CREATED', t('alert_booking_locked', {
+                    barber: barber.short_name,
+                    slot: slotObj.time_slot,
+                    customer: customerName,
+                }));
             } else if (status === 409) {
                 renderAll({ barberId: barber.id, timeSlot: slotObj.time_slot, type: 'conflict' });
-                showAlert('conflict', '409 CONFLICT', data.message || 'Slot sudah terisi.');
+                showAlert('conflict', '409 CONFLICT', data.message || t('alert_slot_taken'));
             } else {
                 renderAll();
-                showAlert('warning', `HTTP ${status}`, data.message || 'Permintaan ditolak.');
+                showAlert('warning', `HTTP ${status}`, data.message || t('alert_rejected'));
             }
         } catch {
-            showAlert('conflict', 'ERROR', 'Gagal menghubungi server.');
+            showAlert('conflict', 'ERROR', t('alert_server_unreachable'));
         } finally {
             setBusy(false);
         }
@@ -597,7 +620,7 @@
         const payloadB = {
             barber_id: barber.id,
             service_id: service.id,
-            customer_name: 'Pelanggan B (#2)',
+            customer_name: t('parallel_customer_b'),
             booking_date: appState.schedule.active_date,
             time_slot: slotObj.time_slot,
             request_tag: 'REQ-2',
@@ -608,7 +631,11 @@
             {
                 step: '2 PARALLEL REQUESTS',
                 status: 'info',
-                detail: `POST paralel -> ${barber.short_name} ${appState.schedule.active_date} ${slotObj.time_slot}`,
+                detail: t('parallel_log_detail', {
+                    barber: barber.short_name,
+                    date: appState.schedule.active_date,
+                    slot: slotObj.time_slot,
+                }),
             },
         ]);
 
@@ -625,8 +652,8 @@
 
             renderInspectorStamps(
                 [
-                    { label: 'REQUEST #1', status: resA.status, data: resA.data },
-                    { label: 'REQUEST #2', status: resB.status, data: resB.data },
+                    { label: t('label_request_1'), status: resA.status, data: resA.data },
+                    { label: t('label_request_2'), status: resB.status, data: resB.data },
                 ],
                 {
                     request_1: { http_status: resA.status, response: stripStateForJson(resA.data) },
@@ -638,16 +665,19 @@
 
             const statuses = [resA.status, resB.status];
             if (statuses.includes(201) && statuses.includes(409)) {
-                showAlert('conflict', '201 vs 409', `Request #1 berhasil (201), Request #2 ditolak database (409 Conflict).`);
+                showAlert('conflict', '201 vs 409', t('alert_race_201_409'));
             } else if (statuses.every((c) => c === 409)) {
-                showAlert('conflict', '409 CONFLICT', `Double booking pada ${barber.short_name} ${slotObj.time_slot} ditolak Composite Unique Index.`);
+                showAlert('conflict', '409 CONFLICT', t('alert_race_409_both', {
+                    barber: barber.short_name,
+                    slot: slotObj.time_slot,
+                }));
             } else {
-                showAlert('warning', `HTTP ${resA.status} / ${resB.status}`, resA.data?.message || 'Cek respon server di bawah.');
+                showAlert('warning', `HTTP ${resA.status} / ${resB.status}`, resA.data?.message || t('alert_check_response'));
             }
 
             dom.apiInspector.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         } catch {
-            showAlert('conflict', 'ERROR', 'Simulasi gagal dikirim.');
+            showAlert('conflict', 'ERROR', t('alert_simulation_failed'));
         } finally {
             setBusy(false);
         }
@@ -677,14 +707,14 @@
             });
 
             renderInspectorStamps(
-                [{ label: 'UJI JAM LEWAT', status, data }],
+                [{ label: t('label_past_test'), status, data }],
                 { request: payload, http_status: status, response: stripStateForJson(data) }
             );
             appendLogs(data.meta?.trace || []);
-            showAlert('warning', `HTTP ${status}`, data.message || 'Slot jam lewat ditolak server.');
+            showAlert('warning', `HTTP ${status}`, data.message || t('alert_past_rejected'));
             dom.apiInspector.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         } catch {
-            showAlert('conflict', 'ERROR', 'Gagal menguji jam lewat.');
+            showAlert('conflict', 'ERROR', t('alert_past_failed'));
         } finally {
             setBusy(false);
         }
@@ -703,12 +733,12 @@
             renderAll();
             appendLogs(data.meta?.trace || []);
             renderInspectorStamps(
-                [{ label: 'BATAL', status, data }],
+                [{ label: t('label_cancel'), status, data }],
                 { http_status: status, response: stripStateForJson(data) }
             );
-            showAlert('success', 'SLOT DIBUKA', data.message || 'Booking dibatalkan.');
+            showAlert('success', t('alert_cancel_tag'), data.message || t('alert_cancel_fallback'));
         } catch {
-            showAlert('conflict', 'ERROR', 'Gagal membatalkan booking.');
+            showAlert('conflict', 'ERROR', t('alert_cancel_failed'));
         } finally {
             setBusy(false);
         }
@@ -733,16 +763,16 @@
                 renderAll();
                 appendLogs(data.meta?.trace || []);
                 renderInspectorStamps(
-                    [{ label: 'RESET DEMO', status, data }],
+                    [{ label: t('label_reset'), status, data }],
                     { http_status: status, response: stripStateForJson(data) }
                 );
-                showAlert('success', 'RESET BERHASIL', 'Jadwal kembali ke data awal (Andi 14:00 kosong).');
+                showAlert('success', t('alert_reset_tag'), t('alert_reset_msg'));
             } else if (status === 429) {
                 appendLogs(data.meta?.trace || []);
-                showAlert('warning', 'COOLDOWN 429', data.message || 'Tunggu beberapa detik.');
+                showAlert('warning', 'COOLDOWN 429', data.message || t('alert_wait_seconds'));
             }
         } catch {
-            showAlert('conflict', 'ERROR', 'Gagal reset demo.');
+            showAlert('conflict', 'ERROR', t('alert_reset_failed'));
         } finally {
             setBusy(false);
         }
@@ -830,7 +860,7 @@
     dom.btnToggleJson.addEventListener('click', () => {
         const willOpen = dom.inspectorRawJson.hidden;
         dom.inspectorRawJson.hidden = !willOpen;
-        dom.jsonToggleLabel.textContent = willOpen ? 'Tutup JSON' : 'Lihat JSON';
+        dom.jsonToggleLabel.textContent = willOpen ? t('hide_json') : t('view_json');
         dom.btnToggleJson.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     });
 
@@ -854,7 +884,7 @@
             {
                 step: 'SANDBOX READY',
                 status: 'ok',
-                detail: `Token ${appState.schedule.sandbox_token} · Composite Unique Index aktif`,
+                detail: t('boot_sandbox_ready', { token: appState.schedule.sandbox_token }),
             },
         ]);
     }
