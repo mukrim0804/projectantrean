@@ -4,6 +4,9 @@ use App\Http\Controllers\BookingController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [BookingController::class, 'index'])->name('booking.index');
+Route::get('/lang/{locale}', [BookingController::class, 'switchLocale'])
+    ->whereIn('locale', ['id', 'en'])
+    ->name('locale.switch');
 
 Route::prefix('booking')->name('booking.')->group(function (): void {
     Route::get('/state', [BookingController::class, 'state'])
