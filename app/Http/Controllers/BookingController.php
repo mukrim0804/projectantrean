@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\SetAppLocale;
 use App\Http\Requests\StoreBookingRequest;
 use App\Services\BookingSandboxService;
 use App\Services\BookingService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\App;
 
 class BookingController extends Controller
 {
@@ -15,6 +18,42 @@ class BookingController extends Controller
         private readonly BookingSandboxService $sandboxService,
         private readonly BookingService $bookingService,
     ) {}
+
+    /**
+     * Switch application locale, sync cross-subdomain cookie, and redirect cleanly.
+     */
+    public function switchLocale(Request $request, string $locale): RedirectResponse
+    {
+        $locale = in_array($locale, SetAppLocale::SUPPORTED_LOCALES, true) ? $locale : 'id';
+
+        SetAppLocale::persistLocale($request, $locale);
+        App::setLocale($locale);
+
+        $previous = url()->previous();
+        $parsed = parse_url($previous);
+        $target = route('booking.index');
+
+        $previousHost = isset($parsed['host']) ? strtolower((string) $parsed['host']) : null;
+        $currentHost = strtolower((string) $request->getHost());
+        $isSameHost = $previousHost === null || $previousHost === $currentHost;
+
+        if ($isSameHost && ! empty($parsed['path']) && ! str_starts_with($parsed['path'], '/lang/')) {
+            $queryParams = [];
+            if (! empty($parsed['query'])) {
+                parse_str($parsed['query'], $queryParams);
+                unset($queryParams['lang']);
+            }
+
+            $base = (! empty($parsed['scheme']) && ! empty($parsed['host']))
+                ? $parsed['scheme'].'://'.$parsed['host'].(! empty($parsed['port']) ? ':'.$parsed['port'] : '')
+                : '';
+
+            $queryString = http_build_query($queryParams);
+            $target = $base.$parsed['path'].($queryString !== '' ? '?'.$queryString : '');
+        }
+
+        return redirect()->to($target);
+    }
 
     /**
      * Render the Zero-Auth Barbershop Booking Ledger page.
@@ -66,7 +105,11 @@ class BookingController extends Controller
                         [
                             'step' => 'SCHEDULE SYNC (HTTP 200)',
                             'status' => 'info',
-                            'detail' => "Jadwal tanggal {$state['active_date']} disinkronkan ({$state['summary']['booked_slots']}/{$state['summary']['total_slots']} slot terisi)",
+                            'detail' => __('booking.api.schedule_synced', [
+                                'date' => $state['active_date'],
+                                'booked' => $state['summary']['booked_slots'],
+                                'total' => $state['summary']['total_slots'],
+                            ]),
                         ],
                     ],
             ],
@@ -88,7 +131,7 @@ class BookingController extends Controller
                 'success' => false,
                 'http_status' => 429,
                 'status_label' => 'SANDBOX QUOTA GUARD',
-                'message' => "Batas maksimal {$maxRows} reservasi pada sesi sandbox ini tercapai. Klik Reset Demo untuk sesi bersih.",
+                'message' => __('booking.api.quota_exceeded', ['max' => $maxRows]),
                 'meta' => [
                     'action' => 'QUOTA-GUARD',
                     'http_status' => 429,
@@ -97,7 +140,10 @@ class BookingController extends Controller
                         [
                             'step' => 'SANDBOX QUOTA GUARD (HTTP 429)',
                             'status' => 'error',
-                            'detail' => "Sesi {$sandboxToken} mencapai batas {$maxRows} baris bookings — klik Reset Demo",
+                            'detail' => __('booking.api.quota_trace', [
+                                'token' => $sandboxToken,
+                                'max' => $maxRows,
+                            ]),
                         ],
                     ],
                 ],
@@ -194,7 +240,7 @@ class BookingController extends Controller
                 'success' => false,
                 'http_status' => 429,
                 'status_label' => 'RESET COOLDOWN (429)',
-                'message' => "Cooldown anti-spam aktif. Tunggu {$remainingCooldown} detik sebelum menekan Reset Demo lagi.",
+                'message' => __('booking.api.reset_cooldown', ['seconds' => $remainingCooldown]),
                 'retry_after' => $remainingCooldown,
                 'meta' => [
                     'action' => 'COOLDOWN-429',
@@ -204,7 +250,10 @@ class BookingController extends Controller
                         [
                             'step' => 'RESET COOLDOWN GUARD (HTTP 429)',
                             'status' => 'error',
-                            'detail' => "Reset berulang terlalu cepat pada {$sandboxToken} — tunggu {$remainingCooldown} detik",
+                            'detail' => __('booking.api.reset_cooldown_trace', [
+                                'token' => $sandboxToken,
+                                'seconds' => $remainingCooldown,
+                            ]),
                         ],
                     ],
                 ],
@@ -217,8 +266,8 @@ class BookingController extends Controller
         return response()->json([
             'success' => true,
             'http_status' => 200,
-            'status_label' => 'RESET DEMO BERHASIL',
-            'message' => 'Seluruh jadwal kursi kapster & layanan berhasil dikembalikan ke data awal (Andi 14:00 tersedia).',
+            'status_label' => __('booking.api.reset_status_label'),
+            'message' => __('booking.api.reset_success'),
             'data' => [
                 'state' => $state,
             ],
