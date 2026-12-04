@@ -311,12 +311,19 @@ class BookingSandboxService
                 [
                     'step' => "{$action} SANDBOX",
                     'status' => 'ok',
-                    'detail' => "Token {$sandboxToken}: {$seededCount['barbers']} kapster, {$seededCount['services']} layanan, {$seededCount['bookings']} jadwal awal siap",
+                    'detail' => __('booking.api.seed_trace', [
+                        'token' => $sandboxToken,
+                        'barbers' => $seededCount['barbers'],
+                        'services' => $seededCount['services'],
+                        'bookings' => $seededCount['bookings'],
+                    ]),
                 ],
                 [
                     'step' => 'UNIQUE INDEX ACTIVE',
                     'status' => 'info',
-                    'detail' => "UNIQUE (barber_id, booking_date, time_slot) aktif · Tanggal uji default {$defaultDemoDate} (Andi 14:00 kosong)",
+                    'detail' => __('booking.api.unique_active_trace', [
+                        'date' => $defaultDemoDate,
+                    ]),
                 ],
             ],
         ];
@@ -336,20 +343,20 @@ class BookingSandboxService
         $allowedDates = [
             [
                 'date' => $today->toDateString(),
-                'short_label' => 'Hari Ini',
-                'full_label' => $this->formatIndonesianDate($today),
+                'short_label' => __('booking.dates.today'),
+                'full_label' => $this->formatLocalizedDate($today),
                 'is_today' => true,
             ],
             [
                 'date' => $today->copy()->addDay()->toDateString(),
-                'short_label' => 'Besok',
-                'full_label' => $this->formatIndonesianDate($today->copy()->addDay()),
+                'short_label' => __('booking.dates.tomorrow'),
+                'full_label' => $this->formatLocalizedDate($today->copy()->addDay()),
                 'is_today' => false,
             ],
             [
                 'date' => $today->copy()->addDays(2)->toDateString(),
-                'short_label' => 'Lusa',
-                'full_label' => $this->formatIndonesianDate($today->copy()->addDays(2)),
+                'short_label' => __('booking.dates.day_after_tomorrow'),
+                'full_label' => $this->formatLocalizedDate($today->copy()->addDays(2)),
                 'is_today' => false,
             ],
         ];
@@ -448,13 +455,13 @@ class BookingSandboxService
         $pastTestTarget = [
             'booking_date' => $today->copy()->subDay()->toDateString(),
             'time_slot' => '10:00',
-            'label' => 'Kemarin · 10:00',
+            'label' => __('booking.dates.yesterday_past_label'),
         ];
         if ($now->hour >= 11) {
             $pastTestTarget = [
                 'booking_date' => $today->toDateString(),
                 'time_slot' => '10:00',
-                'label' => 'Hari Ini · 10:00 (Sudah Lewat)',
+                'label' => __('booking.dates.today_past_label'),
             ];
         }
 
@@ -492,12 +499,12 @@ class BookingSandboxService
         ];
     }
 
-    private function formatIndonesianDate(Carbon $date): string
+    private function formatLocalizedDate(Carbon $date): string
     {
-        $days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-        $months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        $days = (array) __('booking.dates.days');
+        $months = (array) __('booking.dates.months');
 
-        return sprintf('%s, %d %s %d', $days[$date->dayOfWeek], $date->day, $months[$date->month], $date->year);
+        return sprintf('%s, %d %s %d', $days[$date->dayOfWeek] ?? '', $date->day, $months[$date->month] ?? '', $date->year);
     }
 
     /**
