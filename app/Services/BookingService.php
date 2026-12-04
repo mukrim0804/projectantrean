@@ -48,13 +48,17 @@ class BookingService
                 'http_status' => 422,
                 'status_label' => 'UNPROCESSABLE ENTITY',
                 'error_code' => 'INVALID_SANDBOX_ENTITY',
-                'message' => 'Kapster atau layanan tidak ditemukan pada sesi sandbox aktif.',
+                'message' => __('booking.api.invalid_sandbox_entity'),
                 'duration_ms' => $durationMs,
                 'trace' => [
                     [
                         'step' => "{$tagPrefix}ENTITY OWNERSHIP GUARD (422)",
                         'status' => 'error',
-                        'detail' => "barber_id={$barberId} / service_id={$serviceId} tidak cocok dengan {$sandboxToken}",
+                        'detail' => __('booking.api.invalid_sandbox_trace', [
+                            'barber_id' => $barberId,
+                            'service_id' => $serviceId,
+                            'token' => $sandboxToken,
+                        ]),
                     ],
                 ],
             ];
@@ -72,15 +76,25 @@ class BookingService
             return [
                 'success' => false,
                 'http_status' => 422,
-                'status_label' => 'SLOT TERLEWAT (422)',
+                'status_label' => __('booking.api.past_slot_label'),
                 'error_code' => 'PAST_TIME_SLOT',
-                'message' => "Slot {$bookingDate} pukul {$timeSlot} {$tzLabel} sudah lewat dari waktu operasional saat ini ({$now->format('Y-m-d H:i')} {$tzLabel}).",
+                'message' => __('booking.api.past_slot_message', [
+                    'date' => $bookingDate,
+                    'slot' => $timeSlot,
+                    'tz' => $tzLabel,
+                    'now' => $now->format('Y-m-d H:i'),
+                ]),
                 'duration_ms' => $durationMs,
                 'trace' => [
                     [
                         'step' => "{$tagPrefix}PAST-TIME SERVER GUARD (HTTP 422)",
                         'status' => 'error',
-                        'detail' => "Ditolak server: {$bookingDate} {$timeSlot} <= waktu sekarang {$now->format('Y-m-d H:i')} {$tzLabel}",
+                        'detail' => __('booking.api.past_slot_trace', [
+                            'date' => $bookingDate,
+                            'slot' => $timeSlot,
+                            'now' => $now->format('Y-m-d H:i'),
+                            'tz' => $tzLabel,
+                        ]),
                     ],
                 ],
             ];
@@ -123,19 +137,31 @@ class BookingService
             $trace[] = [
                 'step' => "{$tagPrefix}INSERT + UNIQUE INDEX PASS",
                 'status' => 'ok',
-                'detail' => "bookings_barber_date_slot_unique ({$barber->id}, {$bookingDate}, {$timeSlot}) terkunci atomik",
+                'detail' => __('booking.api.unique_index_pass_trace', [
+                    'barber_id' => $barber->id,
+                    'date' => $bookingDate,
+                    'slot' => $timeSlot,
+                ]),
             ];
             $trace[] = [
                 'step' => "{$tagPrefix}COMMIT -> HTTP 201 CREATED",
                 'status' => 'ok',
-                'detail' => "Kode {$booking->booking_code} atas nama {$booking->customer_name} ({$durationMs} ms)",
+                'detail' => __('booking.api.commit_201_trace', [
+                    'code' => $booking->booking_code,
+                    'customer' => $booking->customer_name,
+                    'duration' => $durationMs,
+                ]),
             ];
 
             return [
                 'success' => true,
                 'http_status' => 201,
-                'status_label' => 'CREATED · JADWAL TERKUNCI',
-                'message' => "Booking berhasil dikunci untuk {$barber->name} pada {$bookingDate} jam {$timeSlot}.",
+                'status_label' => __('booking.api.created_label'),
+                'message' => __('booking.api.created_message', [
+                    'barber' => $barber->name,
+                    'date' => $bookingDate,
+                    'slot' => $timeSlot,
+                ]),
                 'constraint_name' => 'bookings_barber_date_slot_unique',
                 'request_tag' => $requestTag,
                 'duration_ms' => $durationMs,
@@ -204,19 +230,22 @@ class BookingService
                 'success' => false,
                 'http_status' => 404,
                 'status_label' => 'NOT FOUND',
-                'message' => 'Data reservasi tidak ditemukan pada sesi sandbox ini.',
+                'message' => __('booking.api.not_found_message'),
                 'duration_ms' => round((microtime(true) - $startedAt) * 1000, 2),
                 'trace' => [
                     [
                         'step' => 'CANCEL GUARD (HTTP 404)',
                         'status' => 'error',
-                        'detail' => "Booking #{$bookingId} tidak ditemukan pada {$sandboxToken}",
+                        'detail' => __('booking.api.not_found_trace', [
+                            'id' => $bookingId,
+                            'token' => $sandboxToken,
+                        ]),
                     ],
                 ],
             ];
         }
 
-        $barberName = $booking->barber?->name ?? 'Kapster';
+        $barberName = $booking->barber?->name ?? __('booking.api.barber_fallback');
         $bookingDate = (string) $booking->booking_date;
         $timeSlot = $booking->time_slot;
         $code = $booking->booking_code;
@@ -231,14 +260,24 @@ class BookingService
         return [
             'success' => true,
             'http_status' => 200,
-            'status_label' => 'CANCELLED · SLOT DIBUKA',
-            'message' => "Reservasi {$code} ({$barberName} · {$timeSlot}) dibatalkan. Slot kembali tersedia.",
+            'status_label' => __('booking.api.cancelled_label'),
+            'message' => __('booking.api.cancelled_message', [
+                'code' => $code,
+                'barber' => $barberName,
+                'slot' => $timeSlot,
+            ]),
             'duration_ms' => $durationMs,
             'trace' => [
                 [
                     'step' => 'RELEASE UNIQUE SLOT LOCK (HTTP 200)',
                     'status' => 'info',
-                    'detail' => "{$code} dibatalkan ({$barberName}, {$bookingDate} {$timeSlot}) — tuple indeks unik dilepas ({$durationMs} ms)",
+                    'detail' => __('booking.api.cancelled_trace', [
+                        'code' => $code,
+                        'barber' => $barberName,
+                        'date' => $bookingDate,
+                        'slot' => $timeSlot,
+                        'duration' => $durationMs,
+                    ]),
                 ],
             ],
         ];
@@ -290,30 +329,45 @@ class BookingService
         $durationMs = round((microtime(true) - $startedAt) * 1000, 2);
         $tagPrefix = $requestTag ? "[{$requestTag}] " : '';
         $sqlState = (string) ($exception->errorInfo[0] ?? '23000');
-        $ownerName = $existing?->customer_name ?? 'Pelanggan lain';
+        $ownerName = $existing?->customer_name ?? __('booking.api.other_customer');
         $ownerCode = $existing?->booking_code ?? '-';
 
         $trace[] = [
             'step' => "{$tagPrefix}DB UNIQUE INDEX REJECT (SQLSTATE {$sqlState})",
             'status' => 'error',
-            'detail' => "bookings_barber_date_slot_unique menolak tuple ({$barber->id}, {$bookingDate}, {$timeSlot})",
+            'detail' => __('booking.api.conflict_reject_trace', [
+                'barber_id' => $barber->id,
+                'date' => $bookingDate,
+                'slot' => $timeSlot,
+            ]),
         ];
         $trace[] = [
             'step' => "{$tagPrefix}ROLLBACK -> HTTP 409 CONFLICT",
             'status' => 'error',
-            'detail' => "Slot sudah dimiliki {$ownerName} ({$ownerCode}). Permintaan '{$attemptedCustomer}' ditolak ({$durationMs} ms)",
+            'detail' => __('booking.api.conflict_rollback_trace', [
+                'owner' => $ownerName,
+                'code' => $ownerCode,
+                'attempted' => $attemptedCustomer,
+                'duration' => $durationMs,
+            ]),
         ];
 
         return [
             'success' => false,
             'http_status' => 409,
-            'status_label' => 'CONFLICT · SLOT SUDAH TERISI',
+            'status_label' => __('booking.api.conflict_label'),
             'error_code' => 'SLOT_ALREADY_BOOKED',
             'conflict_source' => 'DB_COMPOSITE_UNIQUE_INDEX',
             'constraint_name' => 'bookings_barber_date_slot_unique',
             'sqlstate' => $sqlState,
             'request_tag' => $requestTag,
-            'message' => "Bentrok jadwal ditolak database! Slot {$barber->name} pada {$bookingDate} jam {$timeSlot} sudah terisi oleh {$ownerName} ({$ownerCode}).",
+            'message' => __('booking.api.conflict_message', [
+                'barber' => $barber->name,
+                'date' => $bookingDate,
+                'slot' => $timeSlot,
+                'owner' => $ownerName,
+                'code' => $ownerCode,
+            ]),
             'duration_ms' => $durationMs,
             'existing_booking' => $existing ? [
                 'booking_code' => $existing->booking_code,
