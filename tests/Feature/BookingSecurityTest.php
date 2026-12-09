@@ -108,4 +108,26 @@ class BookingSecurityTest extends TestCase
         $this->assertDatabaseMissing('barbers', ['sandbox_token' => 'SBX-EXPIRED']);
         $this->assertDatabaseHas('barbers', ['sandbox_token' => 'SBX-FRESH']);
     }
+
+    public function test_prune_sandboxes_enforces_max_active_sandboxes_cap(): void
+    {
+        config(['booking.max_active_sandboxes' => 5]);
+        $sandbox = app(BookingSandboxService::class);
+
+        for ($i = 1; $i <= 7; $i++) {
+            $token = "SBX-CAP-{$i}";
+            $sandbox->ensureSeeded($token);
+
+            DB::table('barbers')
+                ->where('sandbox_token', $token)
+                ->update(['updated_at' => now()->subMinutes(10 - $i)]);
+        }
+
+        $deleted = $sandbox->pruneStaleSandboxes(force: true, ttlHours: 24);
+
+        $this->assertSame(2, $deleted);
+        $this->assertDatabaseMissing('barbers', ['sandbox_token' => 'SBX-CAP-1']);
+        $this->assertDatabaseMissing('barbers', ['sandbox_token' => 'SBX-CAP-2']);
+        $this->assertDatabaseHas('barbers', ['sandbox_token' => 'SBX-CAP-7']);
+    }
 }

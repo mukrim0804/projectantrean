@@ -1,0 +1,322 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-postgres-redis:
+    name: Backend (PostgreSQL 16 + Redis 7)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: projectantrean
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d projectantrean"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'true'
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: projectantrean
+      DB_USERNAME: postgres
+      DB_PASSWORD: secret
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: array
+      REDIS_CLIENT: phpredis
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, redis, mbstring, bcmath, xml, curl, dom
+          coverage: none
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+
+      - name: Lint PHP and frontend JavaScript
+        run: |
+          find app config database routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
+          node --check public/js/booking.js
+
+      - name: Run migrations on PostgreSQL 16
+        run: php artisan migrate --force
+
+      - name: Verify PG16 EXPLAIN ANALYZE on core unique slot & schedule queries
+        run: |
+          php -r '
+          require "vendor/autoload.php";
+          $app = require "bootstrap/app.php";
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+          $sandbox = app(App\Services\BookingSandboxService::class);
+          $sandbox->ensureSeeded("SBX-CI-EXPLAIN");
+
+          $barber = App\Models\Barber::where("sandbox_token", "SBX-CI-EXPLAIN")->firstOrFail();
+          $date = $sandbox->resolveDefaultDemoDate()->toDateString();
+
+          Illuminate\Support\Facades\DB::statement("ANALYZE bookings");
+
+          $slotPlan = Illuminate\Support\Facades\DB::select(
+              "EXPLAIN ANALYZE SELECT * FROM bookings WHERE barber_id = ? AND booking_date = ? AND time_slot = ? FOR UPDATE",
+              [$barber->id, $date, "14:00"]
+          );
+          echo "=== EXPLAIN ANALYZE (unique slot lookup + FOR UPDATE) ===\n";
+          foreach ($slotPlan as $row) {
+              echo $row->{"QUERY PLAN"} . "\n";
+          }
+
+          $schedulePlan = Illuminate\Support\Facades\DB::select(
+              "EXPLAIN ANALYZE SELECT * FROM bookings WHERE sandbox_token = ? AND booking_date = ?",
+              ["SBX-CI-EXPLAIN", $date]
+          );
+          echo "=== EXPLAIN ANALYZE (sandbox schedule lookup) ===\n";
+          foreach ($schedulePlan as $row) {
+              echo $row->{"QUERY PLAN"} . "\n";
+          }
+          '
+
+      - name: Verify Redis 7 cache, queue dispatch, worker processing & JSON audit log
+        run: |
+          rm -f storage/logs/booking-audit.log
+          php -r '
+          require "vendor/autoload.php";
+          $app = require "bootstrap/app.php";
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+          if (config("cache.default") !== "redis" || config("queue.default") !== "redis") {
+              fwrite(STDERR, "Expected redis cache and queue drivers.\n");
+              exit(1);
+          }
+
+          Illuminate\Support\Facades\Cache::put("ci:redis:smoke", "ok", 60);
+          if (Illuminate\Support\Facades\Cache::get("ci:redis:smoke") !== "ok") {
+              fwrite(STDERR, "Redis cache smoke check failed.\n");
+              exit(1);
+          }
+
+          $sandbox = app(App\Services\BookingSandboxService::class);
+          $sandbox->ensureSeeded("SBX-CI-REDIS");
+
+          $barber = App\Models\Barber::where("sandbox_token", "SBX-CI-REDIS")->where("chair_code", "CHAIR 01")->firstOrFail();
+          $service = App\Models\Service::where("sandbox_token", "SBX-CI-REDIS")->firstOrFail();
+          $date = $sandbox->resolveDefaultDemoDate()->toDateString();
+
+          $result = app(App\Services\BookingService::class)->createBooking(
+              sandboxToken: "SBX-CI-REDIS",
+              barberId: $barber->id,
+              serviceId: $service->id,
+              customerName: "CI Redis Auditor",
+              bookingDate: $date,
+              timeSlot: "14:00",
+              requestTag: "CI-REDIS",
+          );
+
+          if (($result["http_status"] ?? 0) !== 201) {
+              fwrite(STDERR, "Expected HTTP 201 from BookingService.\n");
+              exit(1);
+          }
+
+          $queued = Illuminate\Support\Facades\Queue::size("default");
+          echo "Queued Redis jobs before worker: {$queued}\n";
+          if ($queued < 1) {
+              fwrite(STDERR, "Expected RecordBookingAuditJob to be queued in Redis.\n");
+              exit(1);
+          }
+          '
+          php artisan queue:work redis --once --tries=3
+          php -r '
+          $logFile = "storage/logs/booking-audit.log";
+          if (!file_exists($logFile)) {
+              fwrite(STDERR, "Expected structured audit log file to exist.\n");
+              exit(1);
+          }
+          $lines = array_values(array_filter(file($logFile, FILE_IGNORE_NEW_LINES) ?: []));
+          if ($lines === []) {
+              fwrite(STDERR, "Audit log file is empty.\n");
+              exit(1);
+          }
+          $decoded = json_decode($lines[count($lines) - 1], true, 512, JSON_THROW_ON_ERROR);
+          if (($decoded["message"] ?? "") !== "booking.confirmed" || ($decoded["context"]["customer_name"] ?? "") !== "CI Redis Auditor") {
+              fwrite(STDERR, "Unexpected audit JSON payload: " . $lines[count($lines) - 1] . "\n");
+              exit(1);
+          }
+          echo "Verified Redis worker JSON audit entry: " . $decoded["context"]["booking_code"] . "\n";
+          '
+
+      - name: Run full PHPUnit suite on PostgreSQL 16 + Redis 7
+        run: php artisan test --without-tty
+
+  playwright-e2e:
+    name: Playwright E2E (Chromium)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: projectantrean
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d projectantrean"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, redis, mbstring, bcmath, xml, curl, dom
+          coverage: none
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Configure E2E environment and migrate PG16
+        run: |
+          cat << 'EOF' > .env
+          APP_NAME="Karta & Co. Barbershop Ledger"
+          APP_ENV=local
+          APP_KEY=
+          APP_DEBUG=false
+          APP_URL=http://127.0.0.1:8000
+          LOG_CHANNEL=single
+          DB_CONNECTION=pgsql
+          DB_HOST=127.0.0.1
+          DB_PORT=5432
+          DB_DATABASE=projectantrean
+          DB_USERNAME=postgres
+          DB_PASSWORD=secret
+          CACHE_STORE=redis
+          QUEUE_CONNECTION=redis
+          SESSION_DRIVER=redis
+          REDIS_CLIENT=phpredis
+          REDIS_HOST=127.0.0.1
+          REDIS_PORT=6379
+          BOOKING_TIMEZONE=Asia/Jakarta
+          BOOKING_TIMEZONE_LABEL=WIB
+          BOOKING_MAX_SANDBOXES_PER_IP=50
+          BOOKING_RESET_COOLDOWN_SECONDS=0
+          EOF
+          php artisan key:generate --force
+          php artisan migrate --force
+
+      - name: Start Laravel server and wait for /api/health
+        run: |
+          PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=127.0.0.1 --port=8000 > storage/logs/e2e-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health; then
+              echo ""
+              echo "Server is healthy!"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat storage/logs/e2e-server.log || true
+          exit 1
+
+      - name: Install Playwright Chromium
+        working-directory: e2e
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        working-directory: e2e
+        env:
+          BASE_URL: http://127.0.0.1:8000
+          CI: 'true'
+        run: npm test
+
+  docker-build:
+    name: Docker Build & Non-Root Smoke Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production app image
+        run: docker build --target app -t projectantrean:ci .
+
+      - name: Verify non-root UID 1000, PHP extensions, and php-fpm -t
+        run: |
+          UID_OUT=$(docker run --rm --entrypoint "" projectantrean:ci id -u)
+          echo "Container UID: ${UID_OUT}"
+          test "${UID_OUT}" = "1000"
+
+          MODULES=$(docker run --rm --entrypoint "" projectantrean:ci php -m)
+          echo "${MODULES}"
+          for ext in pdo_pgsql pdo_mysql redis "Zend OPcache" mbstring bcmath intl; do
+            echo "${MODULES}" | grep -q "^${ext}$" || { echo "Missing PHP extension: ${ext}"; exit 1; }
+          done
+
+          docker run --rm --entrypoint "" projectantrean:ci php-fpm -t

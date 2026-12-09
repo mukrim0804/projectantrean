@@ -1,112 +1,119 @@
-# Karta & Co. Barbershop — Sistem Booking Antrean Anti-Double-Booking (Laravel 13)
+# Karta & Co. Barbershop — Queue & Booking System (Laravel 13)
 
-Aplikasi **Sistem Booking Antrean Barbershop** berbasis **Laravel 13** yang dirancang sebagai live demo portofolio interaktif untuk membuktikan kemampuan **menjaga konsistensi jadwal dan mencegah *double booking* (race condition)** bukan hanya melalui penonaktifan tombol di sisi tampilan (*frontend*), melainkan **dikunci hingga level backend dan database engine** melalui **Composite Unique Index**.
+[![CI](https://github.com/mukrim0804/projectantrean/actions/workflows/ci.yml/badge.svg)](https://github.com/mukrim0804/projectantrean/actions/workflows/ci.yml)
 
-Mengusung tema **Heritage Grooming Ledger & Enamel Station Board** (Hunter Green `#1B3B2B`, Parchment Cream `#FAF7F2`, Antique Brass `#B45309`, Maroon `#991B1B`, tipografi `Fraunces` + `DM Sans` + `IBM Plex Mono`) yang konsisten di **Desktop maupun Mobile**.
+**Live Demo:** [https://antrean.mukrim.my.id/?lang=en](https://antrean.mukrim.my.id/?lang=en)  
+**Interactive API Docs:** `/docs/api` (OpenAPI 3.1 JSON at `/docs/openapi.json`) · **Health Check:** `/api/health`
 
----
-
-## Prinsip Demo Portofolio (Zero-Auth Sandbox)
-
-1. **Akses Instan Tanpa Login (`Zero-Auth Sandbox`)**:
-   - Pengunjung/HR otomatis mendapatkan *guest sandbox token* terisolasi via Laravel Session (misal `SBX-7K2M9A`) tanpa perlu registrasi atau login.
-2. **Pre-Seeded Data + Reset Demo 1 Klik**:
-   - Saat halaman pertama kali dibuka, `BookingSandboxService` otomatis mengisi **3 kapster** (`CHAIR 01 Andi Pratama`, `CHAIR 02 Budi Santoso`, `CHAIR 03 Rama Wijaya`), **4 layanan**, dan jadwal awal realistis sambil menjaga slot **Andi · 14:00 tetap kosong (Tersedia)** agar skenario uji 40 detik langsung siap dijalankan.
-   - Tombol **Reset Demo** mengembalikan seluruh jadwal ke kondisi awal dalam 1 klik.
-3. **Bukti Teknis Eksplisit (Mini API Inspector + System Log)**:
-   - **Stempel Status HTTP (Mini API Response Inspector)** tepat di bawah form booking mencetak kode status server nyata layaknya stempel tinta: **`201 CREATED`** (hijau) vs **`409 CONFLICT`** (merah) lengkap dengan latensi (`ms`), `SQLSTATE 23000`, nama indeks unik database, serta payload JSON mentah.
-   - **System Log / Proof Indicator** di sudut layar merekam jejak eksekusi backend secara *real-time*.
+A concurrency-safe **Barbershop Queue & Appointment Booking System** built with **Laravel 13**, **Blade**, and **Vanilla JS**. Designed as a zero-auth interactive portfolio sandbox that proves anti-double-booking is enforced at the **database engine level** via a Composite Unique Index (`bookings_barber_date_slot_unique`), returning structured **`HTTP 409 Conflict`** responses rather than relying on fragile client-side button locks.
 
 ---
 
-## Skema Database & Composite Unique Index (Anti-Double-Booking)
+## Core Capabilities
 
-Sistem menggunakan 3 entitas relasional utama (`barbers`, `services`, dan `bookings`) dengan relasi *many-to-one* dari `bookings` ke `barbers` dan `services`:
+- **Zero-Auth Isolated Sandboxes:** Visitors receive an automatic session-scoped sandbox (`SBX-*`) pre-seeded with 3 barbers, 4 services, and realistic appointments (leaving `CHAIR 01 · Andi · 14:00` open 24/7 via operational date cutoff logic), plus 1-click **Reset Demo**.
+- **Database-Enforced Anti-Double-Booking:** `INSERT`-first transactions rely on `UNIQUE (barber_id, booking_date, time_slot)` across PostgreSQL 16, MySQL 8.4, and SQLite. Duplicate or parallel writes map `SQLSTATE 23505` / `23000` into deterministic `HTTP 409 Conflict` JSON payloads.
+- **Async Redis Audit Pipeline:** Confirmed bookings dispatch `RecordBookingAuditJob` via `->afterCommit()` (`$tries = 3`, `$backoff = [5, 15]`), writing structured JSON audit lines through Monolog's `JsonFormatter` (`booking_json` channel).
+- **Production Readiness & Observability:** Dependency-aware `GET /api/health` (`database` + `redis` latency checks with graceful `"skipped"` mode on shared hosting), named IP `RateLimiter` guards (`HTTP 429`), cross-sandbox IDOR checks (`HTTP 422`), and interactive **OpenAPI 3.1** docs at `/docs/api`.
+- **Bilingual UI (`ID` / `EN`):** Live locale switcher synchronized via session and shared cookie.
 
-| Tabel | Kolom Utama | Peran |
-| :--- | :--- | :--- |
-| `barbers` | `id`, `sandbox_token`, `chair_code`, `name`, `specialty` | Daftar kapster beserta nomor kursi & keahlian |
-| `services` | `id`, `sandbox_token`, `name`, `duration_mins`, `price` | Jenis layanan potong/perawatan, durasi (menit), & tarif |
-| `bookings` | `id`, `sandbox_token`, `booking_code`, `barber_id`, `service_id`, `customer_name`, `booking_date`, `time_slot`, `status` | Transaksi reservasi aktif dengan kunci unik jadwal |
+---
 
-### Potongan Skema Composite Unique Index (Laravel Migration)
+## Architecture & Trade-offs
 
-```php
-Schema::create('bookings', function (Blueprint $table): void {
-    $table->id();
-    $table->string('sandbox_token', 40)->index();
-    $table->string('booking_code', 20);
-    $table->foreignId('barber_id')->constrained('barbers')->cascadeOnDelete();
-    $table->foreignId('service_id')->constrained('services')->cascadeOnDelete();
-    $table->string('customer_name', 80);
-    $table->date('booking_date');
-    $table->string('time_slot', 5);
-    $table->string('status', 20)->default('confirmed');
-    $table->timestamps();
+Booking concurrency is enforced with an **optimistic `INSERT`-first strategy** backed by the composite unique constraint `bookings_barber_date_slot_unique` on `(barber_id, booking_date, time_slot)`. Compared to application-level mutexes or `SELECT ... FOR UPDATE` pre-checks on non-existent rows (which still suffer from gap-lock contention or phantom inserts across database engines), delegating uniqueness directly to the relational B-tree index guarantees atomic conflict resolution even when two requests arrive in the same millisecond—while keeping transactions short and portable across PostgreSQL 16, MySQL 8.4, and SQLite.
 
-    // Composite Unique Index: menolak entri ganda pada (kapster, tanggal, jam)
-    // meskipun 2 request paralel masuk di milidetik yang sama.
-    $table->unique(
-        ['barber_id', 'booking_date', 'time_slot'],
-        'bookings_barber_date_slot_unique'
-    );
-});
-```
+To avoid blocking HTTP booking responses with audit I/O, `RecordBookingAuditJob` is dispatched with `->afterCommit()` immediately after the booking transaction commits. In Docker and CI environments, the job runs asynchronously on a dedicated **Redis 7** queue worker (`php artisan queue:work redis`) and emits structured JSON records via Monolog's `JsonFormatter`. On constrained shared hosting (cPanel), switching `.env` to `DB_CONNECTION=mysql`, `CACHE_STORE=file`, and `QUEUE_CONNECTION=sync` executes the exact same codebase with zero PHP `fileinfo` or extra extension dependencies, and `/api/health` reports `redis.status = "skipped"` so probes stay green. The trade-off is that synchronous cPanel mode incurs minor inline log I/O on write requests, whereas Docker/VPS deployments gain full asynchronous decoupling and horizontal worker scaling.
 
-### Penanganan Error Terstruktur (`SQLSTATE 23000` → `HTTP 409 Conflict`)
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C1 as Client A (REQ-1)
+    participant C2 as Client B (REQ-2)
+    participant API as Laravel BookingService
+    participant DB as PostgreSQL 16 (Unique Index)
+    participant Q as Redis 7 Queue & Worker
 
-Pada `App\Services\BookingService::createBooking()`, sistem melakukan `INSERT` langsung di dalam `DB::transaction()` dan menangkap `UniqueConstraintViolationException` / `QueryException` (`SQLSTATE 23000`) untuk mengembalikan respons JSON **`HTTP 409 Conflict`** yang terstruktur (bukan error 500 mentah):
+    par Parallel POST /api/booking/store (same barber, date, 14:00)
+        C1->>API: POST /api/booking/store (REQ-1)
+        C2->>API: POST /api/booking/store (REQ-2)
+    end
 
-```json
-{
-  "success": false,
-  "http_status": 409,
-  "status_label": "CONFLICT · SLOT SUDAH TERISI",
-  "error_code": "SLOT_ALREADY_BOOKED",
-  "conflict_source": "DB_COMPOSITE_UNIQUE_INDEX",
-  "constraint_name": "bookings_barber_date_slot_unique",
-  "sqlstate": "23000",
-  "message": "Bentrok jadwal ditolak database! Slot Andi Pratama pada 2026-11-22 jam 14:00 sudah terisi oleh Guest HR (BRB-8X2K)."
-}
+    API->>DB: BEGIN + INSERT bookings (REQ-1)
+    DB-->>API: Unique index PASS + COMMIT
+    API->>Q: Dispatch RecordBookingAuditJob (afterCommit)
+    API-->>C1: HTTP 201 CREATED (booking_code)
+
+    API->>DB: BEGIN + INSERT bookings (REQ-2)
+    DB-->>API: SQLSTATE 23505 (bookings_barber_date_slot_unique)
+    API->>DB: ROLLBACK + fetch existing holder
+    API-->>C2: HTTP 409 CONFLICT (SLOT_ALREADY_BOOKED)
+
+    Q->>Q: Worker processes audit job -> JSON log (booking_json)
 ```
 
 ---
 
-## Skenario Uji Cepat HR (40 Detik)
+## Quick Start (1-Command Docker Stack)
 
-1. Buka halaman utama `/` — tanpa login, papan kursi kapster dan nama pelanggan **`Guest HR`** (auto-fill) langsung siap.
-2. Pilih kapster **Andi Pratama (`CHAIR 01`)**, klik slot jam **`14:00`** yang berstatus **Tersedia**, lalu klik **Konfirmasi Booking**.
-3. Status slot **`14:00`** langsung berubah menjadi **TERISI (`Guest HR`)** dan inspektor API mencetak stempel tinta **`201 CREATED`**.
-4. Klik tombol **Simulasi Double Booking pada 14:00** (atau klik pada slot kosong mana pun untuk menembakkan 2 request `POST` paralel sekaligus lewat `Promise.all`) dan amati stempel **`409 CONFLICT`** beserta alasan penolakan `bookings_barber_date_slot_unique` dari database.
-5. *(Opsional)* Uji validasi jam lewat lewat tombol **Uji Validasi Jam Lewat (`HTTP 422`)**, lihat **Matriks 3 Kursi**, atau klik **Reset Demo**.
+Runs **PHP 8.3-FPM** (non-root UID `1000` with `pdo_pgsql`, `pdo_mysql`, `redis`, `opcache`), dedicated **Redis Queue Worker**, **Nginx**, **PostgreSQL 16**, and **Redis 7**:
 
----
+```bash
+docker compose up --build
+```
 
-## Proteksi Anti-Spam Sandbox Publik
+- Application UI: `http://localhost:8080/?lang=en`
+- Interactive API Docs (OpenAPI 3.1 / Scalar): `http://localhost:8080/docs/api`
+- OpenAPI 3.1 Spec: `http://localhost:8080/docs/openapi.json`
+- Health Check: `http://localhost:8080/api/health`
 
-Untuk menjaga keamanan database saat dipasang pada hosting publik:
-- **Named Rate Limiters** (`throttle:booking-create`, `throttle:booking-reset`, `throttle:booking-state`, `throttle:booking-api-write`) dengan respons JSON `HTTP 429`.
-- **Reset Cooldown Guard** (jeda minimal antar klik Reset Demo pada sandbox yang sama).
-- **IP Sandbox Cap** (membatasi jumlah sandbox baru per IP agar *cookie-less bot* Python/cURL tidak membanjiri tabel).
-- **Cross-Sandbox IDOR Guard** (validasi kepemilikan `barber_id` & `service_id` terhadap `sandbox_token` aktif).
-- **Opportunistic TTL Pruning** + Artisan command `php artisan booking:prune-sandboxes`.
+To include the optional **MySQL 8.4** container alongside the stack:
 
----
+```bash
+docker compose --profile mysql up --build
+```
 
-## Cara Menjalankan Lokal
+### Local Development (Without Docker)
 
 ```bash
 composer install
 cp .env.example .env
 php artisan key:generate
 php artisan migrate
-php artisan serve --port=8003
+php artisan serve --port=8000
 ```
 
-Buka di browser: `http://127.0.0.1:8003`
+---
 
-## Menjalankan Automated Tests
+## Testing & Verification
+
+### Backend Unit & Feature Suite (PHPUnit)
 
 ```bash
 php artisan test
 ```
+
+### End-to-End Browser Suite (Playwright + Chromium)
+
+Start the app server (e.g. `php artisan serve --port=8000`), then run:
+
+```bash
+cd e2e
+npm install
+npx playwright install chromium
+BASE_URL=http://127.0.0.1:8000 npm test
+```
+
+The Playwright suite verifies:
+1. End-to-end slot reservation (`HTTP 201`) and UI state lock.
+2. Parallel double-booking conflict race simulation (`201 CREATED` vs `409 CONFLICT`).
+3. Bilingual `ID / EN` switching plus `/api/health`, `/docs/openapi.json`, and `/docs/api` smoke checks.
+
+---
+
+## CI Pipeline
+
+GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on every push and pull request:
+- **`backend-postgres-redis`**: PHP 8.3 + real **PostgreSQL 16** & **Redis 7** services — PHP/JS syntax checks, migrations, `EXPLAIN ANALYZE` plan verification on core slot queries, Redis cache + queue worker + JSON audit log smoke test, and full PHPUnit suite.
+- **`playwright-e2e`**: Boots the app against real PostgreSQL 16 + Redis 7 and executes all Chromium E2E specs.
+- **`docker-build`**: Builds the multi-stage `--target app` image and verifies non-root UID `1000`, required PHP extensions (`pdo_pgsql`, `pdo_mysql`, `redis`, `Zend OPcache`), and `php-fpm -t`.

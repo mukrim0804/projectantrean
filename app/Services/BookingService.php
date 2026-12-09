@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\RecordBookingAuditJob;
 use App\Models\Barber;
 use App\Models\Booking;
 use App\Models\Service;
@@ -133,6 +134,23 @@ class BookingService
 
             $booking->load(['barber', 'service']);
             $durationMs = round((microtime(true) - $startedAt) * 1000, 2);
+
+            RecordBookingAuditJob::dispatch(
+                bookingId: $booking->id,
+                bookingCode: $booking->booking_code,
+                sandboxToken: $sandboxToken,
+                barberId: $barber->id,
+                barberName: $barber->name,
+                serviceId: $service->id,
+                serviceName: $service->name,
+                customerName: $booking->customer_name,
+                bookingDate: $bookingDate,
+                timeSlot: $timeSlot,
+                status: $booking->status,
+                requestTag: $requestTag,
+                durationMs: $durationMs,
+                recordedAt: now()->toIso8601String(),
+            )->afterCommit();
 
             $trace[] = [
                 'step' => "{$tagPrefix}INSERT + UNIQUE INDEX PASS",
@@ -291,7 +309,11 @@ class BookingService
         $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
         $driverCode = (int) ($e->errorInfo[1] ?? 0);
 
-        if (in_array($sqlState, ['23000', '23505'], true)) {
+        if ($sqlState === '23505') {
+            return true;
+        }
+
+        if ($sqlState === '23000') {
             if ($driverCode === 0 || in_array($driverCode, [19, 1062, 1555, 2067], true)) {
                 return true;
             }

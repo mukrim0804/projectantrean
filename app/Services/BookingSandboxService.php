@@ -138,9 +138,10 @@ class BookingSandboxService
         }
 
         $cacheKey = 'booking:reset-cooldown:'.sha1($sandboxToken);
-        $expiresAt = Cache::get($cacheKey);
+        $rawExpiresAt = Cache::get($cacheKey);
+        $expiresAt = is_numeric($rawExpiresAt) ? (int) $rawExpiresAt : null;
 
-        if (is_int($expiresAt) && $expiresAt > time()) {
+        if ($expiresAt !== null && $expiresAt > time()) {
             return max(1, $expiresAt - time());
         }
 
@@ -174,10 +175,9 @@ class BookingSandboxService
         $cutoff = now()->subHours($effectiveTtl);
 
         $expiredTokens = DB::table('barbers')
-            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
             ->where('sandbox_token', '!=', 'SBX-PUBLIC')
             ->groupBy('sandbox_token')
-            ->having('last_active', '<', $cutoff)
+            ->havingRaw('MAX(updated_at) < ?', [$cutoff->toDateTimeString()])
             ->pluck('sandbox_token')
             ->all();
 
@@ -188,10 +188,9 @@ class BookingSandboxService
 
         $maxActive = max(5, (int) config('booking.max_active_sandboxes', 60));
         $activeTokens = DB::table('barbers')
-            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
             ->where('sandbox_token', '!=', 'SBX-PUBLIC')
             ->groupBy('sandbox_token')
-            ->orderByDesc('last_active')
+            ->orderByRaw('MAX(updated_at) DESC')
             ->pluck('sandbox_token')
             ->all();
 
