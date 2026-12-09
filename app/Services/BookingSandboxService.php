@@ -138,9 +138,10 @@ class BookingSandboxService
         }
 
         $cacheKey = 'booking:reset-cooldown:'.sha1($sandboxToken);
-        $expiresAt = Cache::get($cacheKey);
+        $rawExpiresAt = Cache::get($cacheKey);
+        $expiresAt = is_numeric($rawExpiresAt) ? (int) $rawExpiresAt : null;
 
-        if (is_int($expiresAt) && $expiresAt > time()) {
+        if ($expiresAt !== null && $expiresAt > time()) {
             return max(1, $expiresAt - time());
         }
 
